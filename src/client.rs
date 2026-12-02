@@ -412,16 +412,14 @@ impl MunaClient {
     /// a callback (see [`DownloadProgressFn`]).
     ///
     /// Atomic and durable: either the complete file appears at `path` or
-    /// nothing does, even across a crash. See [`download`] for the
-    /// mechanics and for the eventual-durability variant servers on
-    /// ephemeral disks use.
+    /// nothing does, even across a crash.
     pub async fn download(
         &self,
         url: &str,
         path: &Path,
         progress: Option<DownloadProgressFn>,
     ) -> Result<()> {
-        download(&self.http, url, path, progress, DownloadDurability::Durable).await
+        download(&self.http, url, path, progress).await
     }
 
     /// Upload a resource and return the resource URL.
@@ -588,42 +586,20 @@ impl MunaClient {
 const DOWNLOAD_CHUNK_SIZE: u64 = 50 * 1024 * 1024; // 50 MB per range request
 const DOWNLOAD_MAX_FILES: usize = 16; // maximum parallel connections
 
-/// When a downloaded file becomes durable relative to when it is published
-/// at its destination path.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum DownloadDurability {
-    /// `fsync` before the atomic rename: either the complete file appears
-    /// or nothing does, even across a crash. Right for laptops and any
-    /// cache that outlives the process. [`MunaClient::download`] always
-    /// uses this.
-    #[default]
-    Durable,
-    /// Publish as soon as the bytes are in the page cache and let the
-    /// kernel write back on its own schedule. A crash before writeback can
-    /// leave a same-named file with zero-filled holes, so only use this
-    /// where the cache does not survive a crash (ephemeral fleet nodes).
-    /// Readers see the bytes from page cache either way; this only removes
-    /// the wait for the disk, which on slow volumes dominates the download.
-    Eventual,
-}
-
-/// Download a resource to `path` with the given durability, optionally
+/// Download a resource atomically and durably, optionally
 /// reporting progress through a callback (see [`DownloadProgressFn`]).
 ///
 /// Range-capable resources are fetched with parallel ranged requests into
 /// ONE preallocated sibling temp file; servers without range support fall
-/// back to a single stream. The temp file is renamed into place on success
-/// and removed on failure, so `path` never holds a partial download while
-/// the process lives. Whether it can hold one after a crash is what
-/// `durability` decides.
-pub async fn download(
+/// back to a single stream. The temp file is synced and renamed into place
+/// on success, and removed on failure.
+pub(crate) async fn download(
     http: &reqwest::Client,
     url: &str,
     path: &Path,
     progress: Option<DownloadProgressFn>,
-    durability: DownloadDurability,
 ) -> Result<()> {
-    download_with(http, url, path, progress, durability, DOWNLOAD_CHUNK_SIZE).await
+    download_with(http, url, path, progress, DOWNLOAD_CHUNK_SIZE).await
 }
 
 /// [`download`] with an explicit range size, so tests can drive the
@@ -633,7 +609,6 @@ async fn download_with(
     url: &str,
     path: &Path,
     progress: Option<DownloadProgressFn>,
-    durability: DownloadDurability,
     chunk_size: u64,
 ) -> Result<()> {
     if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
@@ -650,9 +625,9 @@ async fn download_with(
     });
     let result = match size {
         Some(size) => {
-            download_ranges(http, url, &tmp_path, size, chunk_size, &progress, durability).await
+            download_ranges(http, url, &tmp_path, size, chunk_size, &progress).await
         }
-        None => download_stream(http, url, &tmp_path, &progress, durability).await,
+        None => download_stream(http, url, &tmp_path, &progress).await,
     };
     match result {
         Ok(()) => tokio::fs::rename(&tmp_path, path).await.map_err(|e| {
@@ -701,7 +676,6 @@ async fn download_ranges(
     size: u64,
     chunk_size: u64,
     progress: &ChunkProgressFn,
-    durability: DownloadDurability,
 ) -> Result<()> {
     use futures_util::stream::{StreamExt, TryStreamExt};
     let file = tokio::fs::File::create(path)
@@ -732,7 +706,7 @@ async fn download_ranges(
         .try_collect::<Vec<()>>()
         .await?;
     let file = Arc::try_unwrap(file).expect("all range tasks finished");
-    finish_file(file, durability).await
+    sync_file(file).await
 }
 
 /// Download a resource to a file over a single connection.
@@ -741,7 +715,6 @@ async fn download_stream(
     url: &str,
     path: &Path,
     progress: &ChunkProgressFn,
-    durability: DownloadDurability,
 ) -> Result<()> {
     let mut response = http.get(url).send().await?;
     let status = response.status();
@@ -765,18 +738,7 @@ async fn download_stream(
     file.flush()
         .await
         .map_err(|e| MunaError::Prediction(format!("Failed to flush file: {e}")))?;
-    finish_file(file.into_std().await, durability).await
-}
-
-/// Apply the durability policy to a fully written temp file before the
-/// caller renames it into place. `Durable` waits for the disk so the rename
-/// publishes only bytes that survive a crash; `Eventual` publishes at once
-/// and leaves writeback to the kernel.
-async fn finish_file(file: std::fs::File, durability: DownloadDurability) -> Result<()> {
-    match durability {
-        DownloadDurability::Durable => sync_file(file).await,
-        DownloadDurability::Eventual => Ok(()),
-    }
+    sync_file(file.into_std().await).await
 }
 
 /// `fsync` a downloaded file off the async runtime before it is published.
@@ -1228,17 +1190,16 @@ mod tests {
     }
 
     async fn download_to_temp(base: &str, data: &Arc<Vec<u8>>) -> Vec<u8> {
-        download_to_temp_with(base, data, DOWNLOAD_CHUNK_SIZE, DownloadDurability::Durable).await
+        download_to_temp_with(base, data, DOWNLOAD_CHUNK_SIZE).await
     }
 
-    /// Download through the public path with an explicit range size and
+    /// Download through the internal helper with an explicit range size and
     /// return the bytes. Asserts the directory holds exactly the destination
     /// afterwards: no `.part` files (temporary or per-range) may survive.
     async fn download_to_temp_with(
         base: &str,
         data: &Arc<Vec<u8>>,
         chunk_size: u64,
-        durability: DownloadDurability,
     ) -> Vec<u8> {
         let http = reqwest::Client::new();
         let dir = std::env::temp_dir().join(format!(
@@ -1250,7 +1211,7 @@ mod tests {
         ));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("resource.bin");
-        download_with(&http, &format!("{base}/resource"), &path, None, durability, chunk_size)
+        download_with(&http, &format!("{base}/resource"), &path, None, chunk_size)
             .await
             .unwrap();
         let downloaded = std::fs::read(&path).unwrap();
@@ -1282,7 +1243,7 @@ mod tests {
         // tail range.
         let data = test_payload(3 * 1024 * 1024 + 12_345);
         let base = start_server(data.clone(), true);
-        assert!(download_to_temp_with(&base, &data, 64 * 1024, DownloadDurability::Durable).await == *data);
+        assert!(download_to_temp_with(&base, &data, 64 * 1024).await == *data);
     }
 
     #[tokio::test]
@@ -1315,7 +1276,6 @@ mod tests {
             &format!("{base}/resource"),
             &path,
             Some(progress),
-            DownloadDurability::Durable,
             128 * 1024,
         )
         .await
@@ -1343,21 +1303,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_download_eventual_durability_publishes_complete_file() {
-        // `Eventual` skips the fsync but must still publish a complete,
-        // byte-identical file with no temp leftover, on both the ranged
-        // and the single-stream paths.
-        let data = test_payload(3 * 1024 * 1024 + 99);
-        let ranged = start_server(data.clone(), true);
-        assert!(download_to_temp_with(&ranged, &data, 256 * 1024, DownloadDurability::Eventual).await == *data);
-        let streamed = start_server(data.clone(), false);
-        assert!(download_to_temp_with(&streamed, &data, 256 * 1024, DownloadDurability::Eventual).await == *data);
-    }
-
-    #[tokio::test]
     async fn test_client_download_is_durable_and_atomic() {
         // The inherent method is the durable path; it must behave exactly
-        // like the free function with `Durable`.
+        // like the internal download helper.
         let data = test_payload(1024 * 1024 + 1);
         let base = start_server(data.clone(), true);
         let client = MunaClient::new(None, None);
@@ -1409,7 +1357,7 @@ mod tests {
             let url = format!("{base}/resource");
             let path = path.clone();
             tokio::spawn(async move {
-                download_with(&http, &url, &path, None, DownloadDurability::Durable, 256 * 1024).await
+                download_with(&http, &url, &path, None, 256 * 1024).await
             })
         });
         for result in futures_util::future::join_all(downloads).await {

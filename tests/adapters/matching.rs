@@ -16,21 +16,37 @@ fn signature_matching_is_optional_and_strict_for_every_adapter() {
         (
             |s| OpenAICompletionsAdapter::from_signature(s).is_some(),
             signature(
-                json!([{"name": "messages", "dtype": "list", "denotation": "openai.chat.completions.messages"}]),
-                json!([{"name": "chunk", "dtype": "dict", "schema": {"title": "ChatCompletionChunk"}}]),
+                json!([{
+                    "name": "messages",
+                    "dtype": "list",
+                    "denotation": "openai.chat.completions.messages"
+                }]),
+                json!([{
+                    "name": "chunk",
+                    "dtype": "dict",
+                    "schema": {"title": "ChatCompletionChunk"}
+                }]),
             ),
         ),
         (
             |s| AnthropicMessagesAdapter::from_signature(s).is_some(),
             signature(
-                json!([{"name": "messages", "dtype": "list", "denotation": "openai.chat.completions.messages"}]),
-                json!([{"name": "chunk", "dtype": "dict", "schema": {"title": "ChatCompletionChunk"}}]),
+                json!([{
+                    "name": "messages",
+                    "dtype": "list",
+                    "denotation": "openai.chat.completions.messages"
+                }]),
+                json!([{
+                    "name": "chunk",
+                    "dtype": "dict",
+                    "schema": {"title": "ChatCompletionChunk"}
+                }]),
             ),
         ),
         (
             |s| OpenAIEmbeddingsAdapter::from_signature(s).is_some(),
             signature(
-                json!([{"name": "texts", "dtype": "list"}]),
+                json!([{"name": "texts", "dtype": "list", "denotation":"openai.embeddings.texts"}]),
                 json!([{"name": "vectors", "dtype": "float32", "denotation": "embedding"}]),
             ),
         ),
@@ -44,36 +60,99 @@ fn signature_matching_is_optional_and_strict_for_every_adapter() {
         (
             |s| OpenAIImageEditAdapter::from_signature(s).is_some(),
             signature(
-                json!([{"name": "prompt", "dtype": "string", "denotation": "openai.images.prompt"}, {"name": "images", "dtype": "image_list", "denotation": "openai.chat.completions.images"}]),
+                json!([
+                    {
+                        "name": "prompt",
+                        "dtype": "string",
+                        "denotation": "openai.images.prompt"
+                    },
+                    {
+                        "name": "images",
+                        "dtype": "image_list",
+                        "denotation": "openai.chat.completions.images"
+                    }
+                ]),
                 json!([{"name": "images", "dtype": "image_list"}]),
             ),
         ),
         (
             |s| OpenAIDepthAdapter::from_signature(s).is_some(),
             signature(
-                json!([{"name": "prompt", "dtype": "string", "denotation": "openai.images.prompt"}, {"name": "images", "dtype": "image_list", "denotation": "openai.chat.completions.images"}]),
+                json!([
+                    {
+                        "name": "prompt",
+                        "dtype": "string",
+                        "denotation": "openai.images.prompt"
+                    },
+                    {
+                        "name": "images",
+                        "dtype": "image_list",
+                        "denotation": "openai.chat.completions.images"
+                    }
+                ]),
                 json!([{"name": "depth", "dtype": "array_list", "denotation": "depth_map"}]),
             ),
         ),
         (
             |s| OpenAISpeechAdapter::from_signature(s).is_some(),
             signature(
-                json!([{"name": "text", "dtype": "string"}, {"name": "voice", "dtype": "string", "denotation": "openai.audio.speech.voice"}]),
-                json!([{"name": "audio", "dtype": "float32", "denotation": "audio", "sampleRate": 24000}]),
+                json!([
+                    {
+                        "name": "text",
+                        "dtype": "string"
+                    },
+                    {
+                        "name": "voice",
+                        "dtype": "string",
+                        "denotation": "openai.audio.speech.voice"
+                    }
+                ]),
+                json!([
+                    {
+                        "name": "audio",
+                        "dtype": "float32",
+                        "denotation": "audio",
+                        "sampleRate": 24000
+                    }
+                ]),
             ),
         ),
         (
             |s| OpenAITranscriptionsAdapter::from_signature(s).is_some(),
             signature(
-                json!([{"name": "audio", "dtype": "float32", "denotation": "audio", "sampleRate": 16000}]),
+                json!([
+                    {
+                        "name": "audio",
+                        "dtype": "float32",
+                        "denotation": "audio",
+                        "sampleRate": 16000
+                    }
+                ]),
                 json!([{"name": "text", "dtype": "string"}]),
             ),
         ),
         (
             |s| TypeSafeSystemOneAdapter::from_signature(s).is_some(),
             signature(
-                json!([{"name": "state", "dtype": "list", "denotation": "typesafe.systemone.state"}, {"name": "questions", "dtype": "dict", "denotation": "typesafe.systemone.questions"}]),
-                json!([{"name": "response", "dtype": "dict", "schema": {"title": "SystemOneResponse"}}]),
+                json!([
+                    {
+                        "name": "state",
+                        "dtype": "list",
+                        "denotation": "typesafe.systemone.state"
+                    },
+                    {
+                        "name": "questions",
+                        "dtype": "dict",
+                        "denotation": "typesafe.systemone.questions"
+                    }
+                ]),
+                json!([
+                    {
+                        "name": "response",
+                        "dtype": "dict",
+                        "schema": { "title": "SystemOneResponse" }
+                    }
+                ]),
             ),
         ),
     ];
@@ -129,11 +208,21 @@ fn signature_matching_is_optional_and_strict_for_every_adapter() {
 fn chat_requires_messages_denotation() {
     let mut signature = signature(
         json!([{
-            "name":"messages",
-            "dtype":"list",
-            "schema":{"type":"array","items":{"type":"object","title":"Message"}}
+            "name": "messages",
+            "dtype": "list",
+            "schema": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "title": "Message"
+                }
+            }
         }]),
-        json!([{"name":"chunk","dtype":"dict","schema":{"title":"ChatCompletionChunk"}}]),
+        json!([{
+            "name": "chunk",
+            "dtype": "dict",
+            "schema": { "title": "ChatCompletionChunk" }
+        }]),
     );
     for denotation in [
         None,
@@ -154,7 +243,11 @@ fn chat_requires_messages_denotation() {
 
     signature.inputs[0].name = "conversation".into();
     signature.inputs.push(
-        serde_json::from_value(json!({"name":"unrelated","dtype":"list","optional":true})).unwrap(),
+        serde_json::from_value(json!({
+            "name": "unrelated",
+            "dtype": "list",
+            "optional": true
+        })).unwrap(),
     );
     assert_eq!(
         OpenAICompletionsAdapter::from_signature(&signature)
@@ -176,11 +269,31 @@ fn chat_requires_messages_denotation() {
 fn ambiguous_optional_parameter_is_not_treated_as_absent() {
     let signature = signature(
         json!([
-            {"name":"messages","dtype":"list","denotation":"openai.chat.completions.messages"},
-            {"name":"first","dtype":"float32","optional":true,"denotation":"openai.chat.completions.temperature"},
-            {"name":"second","dtype":"float32","optional":true,"denotation":"openai.chat.completions.temperature"}
+            {
+                "name": "messages",
+                "dtype": "list",
+                "denotation": "openai.chat.completions.messages"
+            },
+            {
+                "name": "first",
+                "dtype": "float32",
+                "optional": true,
+                "denotation": "openai.chat.completions.temperature"
+            },
+            {
+                "name": "second",
+                "dtype": "float32",
+                "optional": true,
+                "denotation": "openai.chat.completions.temperature"
+            }
         ]),
-        json!([{"name":"chunk","dtype":"dict","schema":{"title":"ChatCompletionChunk"}}]),
+        json!([
+            {
+                "name": "chunk",
+                "dtype": "dict",
+                "schema":{ "title":"ChatCompletionChunk" }
+            }
+        ]),
     );
     assert!(OpenAICompletionsAdapter::from_signature(&signature).is_none());
     assert!(AnthropicMessagesAdapter::from_signature(&signature).is_none());

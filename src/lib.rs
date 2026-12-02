@@ -11,8 +11,7 @@ pub mod services;
 pub mod types;
 
 pub use client::{
-    download, Client, ClientExt, DownloadDurability,
-    DownloadProgressFn, MunaClient, MunaError
+    Client, ClientExt, DownloadProgressFn, MunaClient, MunaError
 };
 pub use types::*;
 

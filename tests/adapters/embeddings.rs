@@ -13,12 +13,29 @@ use super::common::*;
 fn embedding_signature() -> muna::Signature {
     signature(
         json!([
-            {"name":"texts", "dtype":"list"},
-            {"name":"dims", "dtype":"int32", "optional":true, "denotation":"openai.embeddings.dims"}
+            {
+                "name":"texts",
+                "dtype":"list",
+                "denotation":"openai.embeddings.texts"
+            },
+            {
+                "name":"dims",
+                "dtype":"int32",
+                "optional":true,
+                "denotation":"openai.embeddings.dims"
+            }
         ]),
         json!([
-            {"name":"matrix", "dtype":"float32", "denotation":"embedding"},
-            {"name":"usage", "dtype":"dict", "schema":{"title":"Usage"}}
+            {
+                "name":"matrix",
+                "dtype":"float32",
+                "denotation":"embedding"
+            },
+            {
+                "name":"usage",
+                "dtype":"dict",
+                "schema":{"title":"Usage"}
+            }
         ]),
     )
 }
@@ -44,7 +61,7 @@ async fn embeddings_convert_native_and_remote_matrices_and_usage() {
             .into(),
         ),
     };
-    let inputs = adapter.inputs(vec!["hi".into()], Some(2));
+    let inputs = adapter.inputs(vec!["hi".into()], Some(2)).unwrap();
     assert!(matches!(inputs["dims"], Value::Int(2)));
     for value in [matrix, Value::Remote(encoded)] {
         for encoding_format in [EncodingFormat::Float, EncodingFormat::Base64] {

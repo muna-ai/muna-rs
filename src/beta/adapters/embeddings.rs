@@ -13,11 +13,62 @@ use crate::client::{MunaError, Result};
 use crate::types::{Dtype, Parameter, Prediction, Signature, Value};
 
 use super::{
-    utils::{
-        decode, get_parameter, output, parameter, required, result, validate_inputs, INTEGERS,
-    },
+    utils::{decode, get_parameter, output, parameter, result, validate_inputs, INTEGERS},
     Adapter,
 };
+
+/// One embedding input. Image data URLs may be passed as ordinary strings;
+/// content parts additionally allow explicit text and remote image URLs.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum EmbeddingInput {
+    String(String),
+    Part(EmbeddingContentPart),
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "type")]
+pub enum EmbeddingContentPart {
+    #[serde(rename = "text")]
+    Text { text: String },
+    #[serde(rename = "image_url")]
+    Image { image_url: EmbeddingImageUrl },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EmbeddingImageUrl {
+    pub url: String,
+    pub detail: Option<String>,
+}
+
+impl From<String> for EmbeddingInput {
+    fn from(value: String) -> Self {
+        Self::String(value)
+    }
+}
+
+impl From<&str> for EmbeddingInput {
+    fn from(value: &str) -> Self {
+        Self::String(value.into())
+    }
+}
+
+/// Request input accepted by both the SDK and HTTP handlers.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum EmbeddingInputs {
+    One(EmbeddingInput),
+    Many(Vec<EmbeddingInput>),
+}
+
+impl EmbeddingInputs {
+    pub fn into_vec(self) -> Vec<EmbeddingInput> {
+        match self {
+            Self::One(input) => vec![input],
+            Self::Many(inputs) => inputs,
+        }
+    }
+}
 
 /// Embedding data, either as float values or base64-encoded bytes.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -68,10 +119,11 @@ pub struct OpenAIEmbeddingsOptions {
     pub encoding_format: EncodingFormat,
 }
 
-/// Text embedding inputs and a float32 embedding matrix with optional token usage.
+/// Annotated text/image inputs and a float32 embedding matrix with optional token usage.
 #[derive(Debug, Clone)]
 pub struct OpenAIEmbeddingsAdapter {
-    pub input: Parameter,
+    pub input: Option<Parameter>,
+    pub images: Option<Parameter>,
     pub output: usize,
     pub dimensions: Option<Parameter>,
     pub usage: Option<usize>,
@@ -81,32 +133,121 @@ impl OpenAIEmbeddingsAdapter {
     /// Returns `None` when the signature is incompatible or ambiguous.
     pub fn from_signature(signature: &Signature) -> Option<Self> {
         // Text input.
-        let input = parameter(&required(&signature.inputs), &[Dtype::List], None).ok()??;
+        let input = parameter(
+            &signature.inputs,
+            &[Dtype::List],
+            Some("openai.embeddings.texts"),
+        )
+        .ok()?;
+        let images = parameter(
+            &signature.inputs,
+            &[Dtype::ImageList],
+            Some("openai.embeddings.images"),
+        )
+        .ok()?;
+        if input.is_none() && images.is_none() {
+            return None;
+        }
         // Matryoshka dimensions.
         let dimensions =
             parameter(&signature.inputs, INTEGERS, Some("openai.embeddings.dims")).ok()?;
-        validate_inputs(signature, &[Some(&input), dimensions.as_ref()]).ok()?;
+        validate_inputs(
+            signature,
+            &[input.as_ref(), images.as_ref(), dimensions.as_ref()],
+        )
+        .ok()?;
         // Embedding matrix and optional token usage.
         let (output, _) =
             get_parameter(&signature.outputs, &[Dtype::Float32], Some("embedding")).ok()??;
         let usage = output_usage(signature).ok()?;
         Some(Self {
             input,
+            images,
             output,
             dimensions,
             usage,
         })
     }
 
-    pub fn inputs(&self, input: Vec<String>, dimensions: Option<i32>) -> HashMap<String, Value> {
-        let mut inputs = HashMap::from([(
-            self.input.name.clone(),
-            Value::List(input.into_iter().map(serde_json::Value::String).collect()),
-        )]);
+    pub fn inputs(
+        &self,
+        input: Vec<EmbeddingInput>,
+        dimensions: Option<i32>,
+    ) -> Result<HashMap<String, Value>> {
+        if input.is_empty() {
+            return Err(MunaError::InvalidInput(
+                "input must contain at least one item".into(),
+            ));
+        }
+        let mut texts = Vec::new();
+        let mut images = Vec::new();
+        for item in input {
+            let url = match item {
+                EmbeddingInput::String(text) if text.starts_with("data:image/") => text,
+                EmbeddingInput::String(text)
+                | EmbeddingInput::Part(EmbeddingContentPart::Text { text }) => {
+                    texts.push(serde_json::Value::String(text));
+                    continue;
+                }
+                EmbeddingInput::Part(EmbeddingContentPart::Image { image_url }) => image_url.url,
+            };
+            if self.images.is_none() {
+                return Err(MunaError::InvalidInput(
+                    "This predictor does not support image input".into(),
+                ));
+            }
+            images.push(decode_image(&url)?);
+        }
+        if !texts.is_empty() && self.input.is_none() {
+            return Err(MunaError::InvalidInput(
+                "This predictor does not support text input".into(),
+            ));
+        }
+        if !images.is_empty() && self.images.is_none() {
+            return Err(MunaError::InvalidInput(
+                "This predictor does not support image input".into(),
+            ));
+        }
+        let mut inputs = HashMap::new();
+        // Empty modalities remain bound, leaving mutual exclusivity or joint
+        // text/image semantics to the predictor rather than this adapter.
+        if let Some(parameter) = &self.input {
+            inputs.insert(parameter.name.clone(), Value::List(texts));
+        }
+        if let Some(parameter) = &self.images {
+            inputs.insert(parameter.name.clone(), Value::ImageList(images));
+        }
         if let (Some(parameter), Some(dimensions)) = (&self.dimensions, dimensions) {
             inputs.insert(parameter.name.clone(), Value::Int(dimensions));
         }
-        inputs
+        Ok(inputs)
+    }
+}
+
+/// Adapters own base64 and codec decoding; prediction receives native pixels.
+fn decode_image(url: &str) -> Result<crate::types::Image> {
+    let (header, payload) = url.split_once(',').ok_or_else(|| {
+        MunaError::InvalidInput(
+            "Image inputs must be base64 image data URLs; inline remote URLs before binding".into(),
+        )
+    })?;
+    if !header.starts_with("data:image/") || !header.ends_with(";base64") {
+        return Err(MunaError::InvalidInput(
+            "Image inputs must be base64 image data URLs; inline remote URLs before binding".into(),
+        ));
+    }
+    let encoded = BASE64.decode(payload).map_err(|error| {
+        MunaError::InvalidInput(format!("Cannot decode embedding image base64: {error}"))
+    })?;
+    match crate::c::Value::from_bytes(&encoded, "image/*")
+        .and_then(|value| value.to_object())
+        .map_err(|error| {
+            MunaError::InvalidInput(format!("Cannot decode embedding image: {error}"))
+        })? {
+        Value::Image(image) => Ok(image),
+        _ => Err(MunaError::InvalidInput(
+            "Embedding image did not decode to pixels".into(),
+        )),
     }
 }
 

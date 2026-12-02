@@ -48,8 +48,13 @@ impl Client for Transport {
         self.requests.lock().unwrap().push(input);
         Ok(if metadata {
             json!({
-                "tag":"@test/model", "name":"model", "owner":{"username":"test"},
-                "created":"2026-11-17T00:00:00Z", "status":"active", "access":"public", "signature":self.signature
+                "tag": "@test/model",
+                "name":" model",
+                "owner":{ "username": "test" },
+                "created": "2026-11-17T00:00:00Z",
+                "status": "active",
+                "access": "public",
+                "signature": self.signature
             })
         } else {
             self.prediction.clone()
@@ -187,9 +192,19 @@ fn response_schemas_are_reexported_without_duplicate_definitions() {
     }
     let _ = (identity, message, transcription, system_one);
     let signature = signature(
-        json!([{"name":"texts","dtype":"list"}]),
         json!([
-            {"name":"vectors","dtype":"float32","denotation":"embedding"}
+            {
+                "name": "texts",
+                "dtype": "list",
+                "denotation":"openai.embeddings.texts"
+            }
+        ]),
+        json!([
+            {
+                "name":"vectors",
+                "dtype":"float32",
+                "denotation":"embedding"
+            }
         ]),
     );
     assert_eq!(
@@ -235,10 +250,25 @@ async fn model3d_client_caches_the_adapter_and_rejects_raster_encoding_before_in
     use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
     let signature = signature(
         json!([
-            {"name":"caption","dtype":"string","denotation":"openai.images.prompt","optional":true},
-            {"name":"pictures","dtype":"image_list","denotation":"openai.chat.completions.images"}
+            {
+                "name": "caption",
+                "dtype": "string",
+                "denotation": "openai.images.prompt",
+                "optional": true
+            },
+            {
+                "name": "pictures",
+                "dtype": "image_list",
+                "denotation": "openai.chat.completions.images"
+            }
         ]),
-        json!([{"name":"output","dtype":"binary","denotation":"3d"}]),
+        json!([
+            {
+                "name":"output",
+                "dtype":"binary",
+                "denotation":"3d"
+            }
+        ]),
     );
     let payload = BASE64.encode(b"ply\nformat ascii 1.0\nelement vertex 0\nend_header\n");
     let client = Transport::new(

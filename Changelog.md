@@ -1,5 +1,5 @@
 ## 0.0.42
-*INCOMPLETE*
++ Added support for base64 image data URLs in `muna.beta.openai.embeddings.create` method.
 
 ## 0.0.41
 + Minor updates.

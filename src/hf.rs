@@ -8,7 +8,7 @@ use std::sync::OnceLock;
 
 use serde::{Deserialize, Serialize};
 
-use crate::client::{download, DownloadDurability, MunaError, Result};
+use crate::client::{download, MunaError, Result};
 use crate::types::{Prediction, Signature};
 
 /// Predictor manifest file in a Hugging Face repository.
@@ -138,7 +138,7 @@ async fn download_hf_file_to_cache(
     if !blob.exists() {
         let _lock = cache.lock(&etag).await?;
         if !blob.exists() {
-            download(hf_http(), &url, &blob, None, DownloadDurability::Durable).await?;
+            download(hf_http(), &url, &blob, None).await?;
         }
     }
     cache.finalize(revision, &commit_hash, filename, &etag)

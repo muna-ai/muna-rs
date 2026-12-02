@@ -42,7 +42,7 @@ impl EmbeddingService {
         devices: Option<&[Device]>,
     ) -> Result<EmbeddingCreateResponse> {
         let adapter = self.adapter(model).await?;
-        let inputs = adapter.inputs(input, dimensions);
+        let inputs = adapter.inputs(input.into_iter().map(Into::into).collect(), dimensions)?;
         let prediction = self
             .predictions
             .create(
