@@ -1,3 +1,6 @@
+## 0.0.43
+*INCOMPLETE*
+
 ## 0.0.42
 + Added support for base64 image data URLs in `muna.beta.openai.embeddings.create` method.
 
