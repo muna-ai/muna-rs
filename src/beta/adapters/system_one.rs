@@ -13,8 +13,9 @@ use serde_json::Value as Json;
 use crate::client::{MunaError, Result};
 use crate::types::{Acceleration, Device, Dtype, Parameter, Prediction, Signature, Value};
 
+use super::extra::{bind_extra_inputs, extra_parameters, Extra};
 use super::{
-    utils::{decode, output, parameter, result, validate_inputs},
+    utils::{decode, output, parameter, result},
     Adapter,
 };
 
@@ -148,6 +149,7 @@ pub struct TypeSafeSystemOneAdapter {
     pub state: Parameter,
     pub questions: Parameter,
     pub output: usize,
+    pub additional_parameters: HashMap<String, Parameter>,
 }
 
 impl TypeSafeSystemOneAdapter {
@@ -167,13 +169,21 @@ impl TypeSafeSystemOneAdapter {
             Some("typesafe.systemone.questions"),
         )
         .ok()??;
-        validate_inputs(signature, &[Some(&state), Some(&questions)]).ok()?;
+        let additional_parameters = extra_parameters(
+            signature,
+            &[
+                ("typesafe.systemone.state", Some(&state)),
+                ("typesafe.systemone.questions", Some(&questions)),
+            ],
+            &["state", "questions"],
+        )?;
         // Typed response output.
         let output = output(signature, &[Dtype::Dict], "SystemOneResponse").ok()??;
         Some(Self {
             state,
             questions,
             output,
+            additional_parameters,
         })
     }
 
@@ -181,9 +191,11 @@ impl TypeSafeSystemOneAdapter {
         &self,
         state: Json,
         questions: &IndexMap<String, Question>,
+        extra: Option<&Extra>,
     ) -> Result<HashMap<String, Value>> {
         validate_questions(questions)?;
-        bind_inputs(state, questions, self)
+        let inputs = bind_inputs(state, questions, self)?;
+        bind_extra_inputs(inputs, extra, &self.additional_parameters)
     }
 }
 

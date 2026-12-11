@@ -23,6 +23,7 @@ base64 = "0.22"
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 futures-core = "0.3"
 futures-util = "0.3"
+half = { version = "2", default-features = false, features = ["std"] }
 home = "0.5.12"
 http = "1"
 indexmap = { version = "2", features = ["serde"] }

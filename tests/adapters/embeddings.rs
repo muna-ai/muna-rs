@@ -61,7 +61,7 @@ async fn embeddings_convert_native_and_remote_matrices_and_usage() {
             .into(),
         ),
     };
-    let inputs = adapter.inputs(vec!["hi".into()], Some(2)).unwrap();
+    let inputs = adapter.inputs(vec!["hi".into()], Some(2), None).unwrap();
     assert!(matches!(inputs["dims"], Value::Int(2)));
     for value in [matrix, Value::Remote(encoded)] {
         for encoding_format in [EncodingFormat::Float, EncodingFormat::Base64] {

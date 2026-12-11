@@ -11,10 +11,9 @@ use serde::{Deserialize, Serialize};
 use crate::client::{MunaError, Result};
 use crate::types::{Dtype, Image, Parameter, Prediction, Signature, Value};
 
+use super::extra::{bind_extra_inputs, extra_parameters, Extra};
 use super::{
-    utils::{
-        created, decode, get_parameter, inline_base64, parameter, result, validate_inputs, INTEGERS,
-    },
+    utils::{created, decode, get_parameter, inline_base64, parameter, result, INTEGERS},
     Adapter,
 };
 
@@ -64,6 +63,7 @@ pub struct OpenAIImageGenerationAdapter {
     pub count: Option<Parameter>,
     pub width: Option<Parameter>,
     pub height: Option<Parameter>,
+    pub additional_parameters: HashMap<String, Parameter>,
 }
 
 impl OpenAIImageGenerationAdapter {
@@ -100,16 +100,16 @@ impl OpenAIImageGenerationAdapter {
         {
             return None;
         }
-        validate_inputs(
+        let additional_parameters = extra_parameters(
             signature,
             &[
-                Some(&prompt),
-                width.as_ref(),
-                height.as_ref(),
-                count.as_ref(),
+                ("openai.images.prompt", Some(&prompt)),
+                ("openai.images.width", width.as_ref()),
+                ("openai.images.height", height.as_ref()),
+                ("openai.images.count", count.as_ref()),
             ],
-        )
-        .ok()?;
+            &["prompt", "n", "width", "height"],
+        )?;
         // Image output.
         let (output, _) = get_parameter(&signature.outputs, &[Dtype::ImageList], None).ok()??;
         Some(Self {
@@ -118,6 +118,7 @@ impl OpenAIImageGenerationAdapter {
             count,
             width,
             height,
+            additional_parameters,
         })
     }
 
@@ -127,7 +128,8 @@ impl OpenAIImageGenerationAdapter {
         n: Option<i32>,
         width: Option<i32>,
         height: Option<i32>,
-    ) -> HashMap<String, Value> {
+        extra: Option<&Extra>,
+    ) -> Result<HashMap<String, Value>> {
         let mut inputs = HashMap::new();
         inputs.insert(self.prompt.name.clone(), Value::String(prompt));
         if let (Some(parameter), Some(value)) = (&self.count, n) {
@@ -139,7 +141,7 @@ impl OpenAIImageGenerationAdapter {
         if let (Some(parameter), Some(value)) = (&self.height, height) {
             inputs.insert(parameter.name.clone(), Value::Int(value));
         }
-        inputs
+        bind_extra_inputs(inputs, extra, &self.additional_parameters)
     }
 }
 

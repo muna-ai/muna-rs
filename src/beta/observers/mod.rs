@@ -46,6 +46,7 @@ mod completions;
 mod embeddings;
 mod images;
 mod messages;
+mod speech;
 mod transcriptions;
 
 #[cfg(test)]
@@ -57,4 +58,5 @@ pub use completions::OpenAICompletionObserver;
 pub use embeddings::{EmbeddingObservation, OpenAIEmbeddingsObserver};
 pub use images::{ImageObservation, OpenAIImagesObserver};
 pub use messages::AnthropicMessagesObserver;
+pub use speech::{OpenAISpeechObserver, SpeechObservation};
 pub use transcriptions::{OpenAITranscriptionsObserver, TranscriptionObservation};

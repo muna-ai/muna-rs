@@ -44,11 +44,13 @@ impl MessageService {
         let adapter = self.adapter(&params.model).await?;
         let input_adapter = adapter.clone();
         let request = params.clone();
-        let inputs = tokio::task::spawn_blocking(move || input_adapter.inputs(&request))
-            .await
-            .map_err(|error| {
-                MunaError::Prediction(format!("Failed to prepare message inputs: {error}"))
-            })??;
+        let inputs = tokio::task::spawn_blocking(move || {
+            input_adapter.inputs(&request, request.extra_body.as_ref())
+        })
+        .await
+        .map_err(|error| {
+            MunaError::Prediction(format!("Failed to prepare message inputs: {error}"))
+        })??;
         let predictions = self
             .predictions
             .stream(

@@ -10,9 +10,10 @@ use async_trait::async_trait;
 use crate::client::{MunaError, Result};
 use crate::types::{Dtype, Parameter, Prediction, Signature, Value};
 
+use super::extra::{bind_extra_inputs, extra_parameters, Extra};
 use super::images::{image_response, ImageResponse, OpenAIImageOptions};
 use super::{
-    utils::{get_parameter, parameter, validate_inputs, INTEGERS},
+    utils::{get_parameter, parameter, INTEGERS},
     Adapter,
 };
 
@@ -25,6 +26,7 @@ pub struct OpenAIImageEditAdapter {
     pub count: Option<Parameter>,
     pub width: Option<Parameter>,
     pub height: Option<Parameter>,
+    pub additional_parameters: HashMap<String, Parameter>,
 }
 
 impl OpenAIImageEditAdapter {
@@ -68,17 +70,17 @@ impl OpenAIImageEditAdapter {
         {
             return None;
         }
-        validate_inputs(
+        let additional_parameters = extra_parameters(
             signature,
             &[
-                Some(&prompt),
-                Some(&images),
-                width.as_ref(),
-                height.as_ref(),
-                count.as_ref(),
+                ("openai.images.prompt", Some(&prompt)),
+                ("openai.chat.completions.images", Some(&images)),
+                ("openai.images.width", width.as_ref()),
+                ("openai.images.height", height.as_ref()),
+                ("openai.images.count", count.as_ref()),
             ],
-        )
-        .ok()?;
+            &["prompt", "n", "width", "height", "images"],
+        )?;
         // Image output.
         let (output, _) = get_parameter(&signature.outputs, &[Dtype::ImageList], None).ok()??;
         Some(Self {
@@ -88,6 +90,7 @@ impl OpenAIImageEditAdapter {
             count,
             width,
             height,
+            additional_parameters,
         })
     }
 
@@ -98,6 +101,7 @@ impl OpenAIImageEditAdapter {
         n: Option<i32>,
         width: Option<i32>,
         height: Option<i32>,
+        extra: Option<&Extra>,
     ) -> Result<HashMap<String, Value>> {
         let mut inputs = HashMap::new();
         inputs.insert(self.images.name.clone(), image_list(images)?);
@@ -117,7 +121,7 @@ impl OpenAIImageEditAdapter {
         if let (Some(parameter), Some(value)) = (&self.height, height) {
             inputs.insert(parameter.name.clone(), Value::Int(value));
         }
-        Ok(inputs)
+        bind_extra_inputs(inputs, extra, &self.additional_parameters)
     }
 }
 

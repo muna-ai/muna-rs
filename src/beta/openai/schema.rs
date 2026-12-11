@@ -18,9 +18,7 @@ pub use crate::beta::adapters::embeddings::{
     Embedding, EmbeddingCreateResponse, EmbeddingData, EmbeddingUsage,
 };
 pub use crate::beta::adapters::images::{ImageData, ImageResponse, ImageUsage};
-pub use crate::beta::adapters::speech::{
-    SpeechCreateResponse, SpeechResponseFormat, SpeechStreamFormat,
-};
+pub use crate::beta::adapters::speech::{SpeechResponseFormat, SpeechStreamFormat};
 pub use crate::beta::adapters::transcriptions::{
     Transcription, TranscriptionInputTokenDetails, TranscriptionUsage,
 };

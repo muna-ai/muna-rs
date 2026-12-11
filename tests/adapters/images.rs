@@ -49,6 +49,7 @@ fn edits_preserve_encoded_inputs_and_leave_dimensions_to_predictor() {
             None,
             Some(-1),
             None,
+            None,
         )
         .unwrap();
     assert!(matches!(inputs["w"], Value::Int(-1)));
@@ -56,10 +57,17 @@ fn edits_preserve_encoded_inputs_and_leave_dimensions_to_predictor() {
         matches!(&inputs["references"], Value::Remote(value) if value.dtype == Dtype::ImageList)
     );
     assert!(adapter
-        .inputs(vec![], Some("edit".into()), None, None, None)
+        .inputs(vec![], Some("edit".into()), None, None, None, None)
         .is_err());
     assert!(adapter
-        .inputs(vec![ImageInput::Encoded(vec![1])], None, None, None, None)
+        .inputs(
+            vec![ImageInput::Encoded(vec![1])],
+            None,
+            None,
+            None,
+            None,
+            None
+        )
         .is_err());
 }
 
@@ -69,7 +77,9 @@ fn generation_requires_prompt_and_rejects_extra_required_inputs() {
     assert!(OpenAIImageGenerationAdapter::from_signature(&signature).is_none());
     signature.inputs.remove(1);
     let adapter = OpenAIImageGenerationAdapter::from_signature(&signature).unwrap();
-    let inputs = adapter.inputs("draw".into(), None, Some(100), None);
+    let inputs = adapter
+        .inputs("draw".into(), None, Some(100), None, None)
+        .unwrap();
     assert!(matches!(&inputs["caption"], Value::String(prompt) if prompt == "draw"));
     assert!(matches!(inputs["w"], Value::Int(100)));
     signature.inputs[0].denotation = None;

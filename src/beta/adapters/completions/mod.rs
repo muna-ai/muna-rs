@@ -17,10 +17,9 @@ use crate::client::{MunaError, Result};
 use crate::types::{self, Dtype, Parameter, Signature, Value};
 
 use super::chat::ChatInputs;
+use super::extra::{bind_extra_inputs, extra_parameters, Extra};
 use super::{
-    utils::{
-        decode, output, parameter, require, required, result, validate_inputs, FLOATS, INTEGERS,
-    },
+    utils::{decode, output, parameter, require, required, result, FLOATS, INTEGERS},
     Adapter, PredictionStream,
 };
 
@@ -49,6 +48,8 @@ pub struct OpenAICompletionsAdapter {
     pub reasoning_effort: Option<Parameter>,
     pub tools: Option<Parameter>,
     pub stop: Option<Parameter>,
+    /// Additional JSON-compatible predictor parameters, keyed by name.
+    pub additional_parameters: HashMap<String, Parameter>,
 }
 
 impl OpenAICompletionsAdapter {
@@ -145,25 +146,39 @@ impl OpenAICompletionsAdapter {
             Some("openai.chat.completions.stop"),
         )
         .ok()?;
-        validate_inputs(
+        let additional_parameters = extra_parameters(
             signature,
             &[
-                Some(&messages),
-                images.as_ref(),
-                audios.as_ref(),
-                temperature.as_ref(),
-                top_p.as_ref(),
-                seed.as_ref(),
-                max_completion_tokens.as_ref(),
-                frequency_penalty.as_ref(),
-                presence_penalty.as_ref(),
-                response_format.as_ref(),
-                reasoning_effort.as_ref(),
-                tools.as_ref(),
-                stop.as_ref(),
+                ("openai.chat.completions.messages", Some(&messages)),
+                ("openai.chat.completions.images", images.as_ref()),
+                ("openai.chat.completions.audios", audios.as_ref()),
+                ("openai.chat.completions.temperature", temperature.as_ref()),
+                ("openai.chat.completions.top_p", top_p.as_ref()),
+                ("openai.chat.completions.seed", seed.as_ref()),
+                ("openai.chat.completions.max_output_tokens", max_completion_tokens.as_ref()),
+                ("openai.chat.completions.frequency_penalty", frequency_penalty.as_ref()),
+                ("openai.chat.completions.presence_penalty", presence_penalty.as_ref()),
+                ("openai.chat.completions.response_format", response_format.as_ref()),
+                ("openai.chat.completions.reasoning_effort", reasoning_effort.as_ref()),
+                ("openai.chat.completions.tools", tools.as_ref()),
+                ("openai.chat.completions.stop", stop.as_ref()),
             ],
-        )
-        .ok()?;
+            &[
+                "messages",
+                "temperature",
+                "top_p",
+                "seed",
+                "max_completion_tokens",
+                "max_output_tokens",
+                "frequency_penalty",
+                "presence_penalty",
+                "response_format",
+                "reasoning_effort",
+                "tools",
+                "stop",
+                "stop_sequences",
+            ],
+        )?;
         if audios
             .as_ref()
             .is_some_and(|parameter| parameter.sample_rate.is_none_or(|rate| rate == 0))
@@ -187,10 +202,15 @@ impl OpenAICompletionsAdapter {
             reasoning_effort,
             tools,
             stop,
+            additional_parameters,
         })
     }
 
-    pub fn bind_inputs(&self, input: ChatInputs) -> Result<HashMap<String, Value>> {
+    pub fn bind_inputs(
+        &self,
+        input: ChatInputs,
+        extra: Option<&Extra>,
+    ) -> Result<HashMap<String, Value>> {
         let mut inputs = HashMap::from([(self.messages.name.clone(), Value::List(input.messages))]);
         if let Some(images) = input.images {
             let parameter = require(
@@ -266,10 +286,14 @@ impl OpenAICompletionsAdapter {
                 Value::List(value.into_iter().map(serde_json::Value::String).collect()),
             );
         }
-        Ok(inputs)
+        bind_extra_inputs(inputs, extra, &self.additional_parameters)
     }
 
-    pub fn inputs(&self, params: &ChatCompletionCreateParams) -> Result<HashMap<String, Value>> {
+    pub fn inputs(
+        &self,
+        params: &ChatCompletionCreateParams,
+        extra: Option<&Extra>,
+    ) -> Result<HashMap<String, Value>> {
         let audios = decode_audios(&params.messages, self)?;
         // Retain image URLs as wire values until the execution boundary.
         let images = media_parts(&params.messages)
@@ -306,7 +330,7 @@ impl OpenAICompletionsAdapter {
             presence_penalty: params.presence_penalty,
             ..Default::default()
         };
-        let mut inputs = self.bind_inputs(input)?;
+        let mut inputs = self.bind_inputs(input, extra)?;
         if !images.is_empty() {
             let parameter = require(
                 self.images.as_ref(),

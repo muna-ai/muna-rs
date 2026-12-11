@@ -231,6 +231,7 @@ async fn client_rejects_incompatible_signature_before_inference_and_caching() {
                 None,
                 Some(Acceleration::RemoteAuto),
                 None,
+                None,
             )
             .await
             .unwrap_err();
@@ -312,3 +313,96 @@ async fn model3d_client_caches_the_adapter_and_rejects_raster_encoding_before_in
     );
     assert_eq!(requests.len(), 3);
 }
+
+#[tokio::test]
+async fn speech_client_forwards_instructions_without_voice_and_caches_adapter() {
+    use muna::beta::openai::{SpeechCreateParams, SpeechCreateResponse, SpeechResponseFormat};
+    use muna::{Tensor, TensorData, Value};
+
+    let signature = signature(
+        json!([
+            {"name":"utterance", "dtype":"string", "denotation":"openai.audio.speech.input"},
+            {"name":"delivery", "dtype":"string", "optional":true, "denotation":"openai.audio.speech.instructions"}
+        ]),
+        json!([{"name":"audio", "dtype":"float32", "denotation":"audio", "sampleRate":24000}]),
+    );
+    let client = Transport::new(
+        signature,
+        vec![Value::Tensor(Tensor {
+            shape: vec![2],
+            data: TensorData::Float32(vec![0., 0.5]),
+        })],
+    );
+    let muna = Muna::with_client(client.clone());
+    for instructions in [Some("Speak calmly.".into()), None] {
+        let response = muna
+            .beta
+            .openai
+            .audio
+            .speech
+            .create(SpeechCreateParams {
+                model: "@test/model".into(),
+                input: "Hello".into(),
+                instructions,
+                response_format: Some(SpeechResponseFormat::Pcm),
+                acceleration: Some(Acceleration::RemoteAuto),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        // The SDK result exposes binary content and HTTP metadata only.
+        let SpeechCreateResponse { content, response } = response;
+        assert_eq!(content.len(), 8);
+        assert_eq!(response.status(), 200);
+        assert_eq!(response.headers().len(), 2);
+        assert_eq!(response.headers()["content-length"], "8");
+        assert_eq!(
+            response.headers()["content-type"],
+            "audio/pcm;rate=24000;channels=1;encoding=float;bits=32"
+        );
+        assert_eq!(response.bytes().await.unwrap().as_ref(), content.as_slice());
+    }
+    let requests = client.requests.lock().unwrap();
+    assert_eq!(requests.len(), 3);
+    let first = &requests[1].body.as_ref().unwrap()["inputs"];
+    assert!(first.get("utterance").is_some());
+    assert!(first.get("delivery").is_some());
+    assert!(first.get("voice").is_none());
+    let second = &requests[2].body.as_ref().unwrap()["inputs"];
+    assert!(second.get("delivery").is_none());
+}
+
+#[tokio::test]
+async fn speech_client_rejects_unsupported_instructions_before_prediction() {
+    use muna::beta::openai::SpeechCreateParams;
+
+    let signature = signature(
+        json!([{"name":"utterance", "dtype":"string", "denotation":"openai.audio.speech.input"}]),
+        json!([{"name":"audio", "dtype":"float32", "denotation":"audio", "sampleRate":24000}]),
+    );
+    let client = Transport::new(signature, vec![]);
+    let muna = Muna::with_client(client.clone());
+    let error = muna
+        .beta
+        .openai
+        .audio
+        .speech
+        .create(SpeechCreateParams {
+            model: "@test/model".into(),
+            input: "Hello".into(),
+            instructions: Some("Speak calmly.".into()),
+            acceleration: Some(Acceleration::RemoteAuto),
+            ..Default::default()
+        })
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(error, muna::MunaError::InvalidInput(message) if message.contains("does not support instructions"))
+    );
+    let requests = client.requests.lock().unwrap();
+    assert_eq!(requests.len(), 1);
+    assert!(requests[0].path.starts_with("/predictors/"));
+}
+
+#[path = "client_extra_body.rs"]
+mod extra_body;

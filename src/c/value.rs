@@ -22,7 +22,6 @@ unsafe impl Send for Value {}
 unsafe impl Sync for Value {}
 
 impl Value {
-
     pub(crate) fn from_raw(handle: *mut c_void, owned: bool) -> Self {
         Self { handle, owned }
     }
@@ -75,9 +74,8 @@ impl Value {
             .transpose()?;
         let mime_ptr = mime_c.as_ref().map_or(std::ptr::null(), |c| c.as_ptr());
         let mut serialized = std::ptr::null_mut();
-        let status = unsafe {
-            super::FXNValueCreateSerializedValue(self.handle, mime_ptr, &mut serialized)
-        };
+        let status =
+            unsafe { super::FXNValueCreateSerializedValue(self.handle, mime_ptr, &mut serialized) };
         check_status(status, "Failed to serialize value")?;
         let serialized_value = Value::from_raw(serialized, true);
         let data_ptr = serialized_value.data_ptr()?;
@@ -97,6 +95,7 @@ impl Value {
         let data_ptr = self.data_ptr()?;
         match dtype {
             Dtype::Null => Ok(types::Value::Null),
+            Dtype::Float16 => self.read_tensor::<u16>(data_ptr, types::TensorData::Float16),
             Dtype::Float32 => self.read_tensor::<f32>(data_ptr, |v| types::TensorData::Float32(v)),
             Dtype::Float64 => self.read_tensor::<f64>(data_ptr, |v| types::TensorData::Float64(v)),
             Dtype::Int8 => self.read_tensor::<i8>(data_ptr, |v| types::TensorData::Int8(v)),
@@ -147,7 +146,8 @@ impl Value {
                 let width = shape[1] as u32;
                 let channels = if shape.len() > 2 { shape[2] as u32 } else { 1 };
                 let byte_len = (height * width * channels) as usize;
-                let data = unsafe { slice::from_raw_parts(data_ptr as *const u8, byte_len) }.to_vec();
+                let data =
+                    unsafe { slice::from_raw_parts(data_ptr as *const u8, byte_len) }.to_vec();
                 Ok(types::Value::Image(types::Image {
                     data,
                     width,
@@ -206,7 +206,7 @@ impl Value {
     pub fn from_object(obj: &types::Value) -> Result<Self> {
         match obj {
             types::Value::Remote(_) => Err(crate::client::MunaError::InvalidInput(
-                "Encoded values must be decoded before entering native code.".into()
+                "Encoded values must be decoded before entering native code.".into(),
             )),
             types::Value::Null => Self::create_null(),
             types::Value::Int(v) => {

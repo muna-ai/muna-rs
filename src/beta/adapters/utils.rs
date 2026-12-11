@@ -3,7 +3,6 @@
 *   Copyright © 2026 NatML Inc. All Rights Reserved.
 */
 
-use std::collections::HashSet;
 use std::sync::OnceLock;
 
 use crate::client::{MunaClient, MunaError, Result};
@@ -66,29 +65,6 @@ pub fn required(parameters: &[Parameter]) -> Vec<Parameter> {
 
 pub fn require<T>(value: Option<T>, message: &str) -> Result<T> {
     value.ok_or_else(|| MunaError::InvalidInput(message.into()))
-}
-
-pub fn validate_inputs(signature: &Signature, parameters: &[Option<&Parameter>]) -> Result<()> {
-    let mut names = HashSet::new();
-    for parameter in &signature.inputs {
-        if !names.insert(&parameter.name) {
-            return Err(MunaError::InvalidInput(
-                "Signature input names must be unique".into(),
-            ));
-        }
-        if parameter.optional != Some(true)
-            && !parameters
-                .iter()
-                .flatten()
-                .any(|supported| supported.name == parameter.name)
-        {
-            return Err(MunaError::InvalidInput(format!(
-                "Unsupported required input: {}",
-                parameter.name
-            )));
-        }
-    }
-    Ok(())
 }
 
 pub fn output(signature: &Signature, dtypes: &[Dtype], title: &str) -> Result<Option<usize>> {

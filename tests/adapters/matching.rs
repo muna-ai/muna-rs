@@ -99,7 +99,8 @@ fn signature_matching_is_optional_and_strict_for_every_adapter() {
                 json!([
                     {
                         "name": "text",
-                        "dtype": "string"
+                        "dtype": "string",
+                        "denotation": "openai.audio.speech.input"
                     },
                     {
                         "name": "voice",
@@ -171,7 +172,7 @@ fn signature_matching_is_optional_and_strict_for_every_adapter() {
         let mut unsupported = original.clone();
         unsupported
             .inputs
-            .push(serde_json::from_value(json!({"name":"unsupported","dtype":"bool"})).unwrap());
+            .push(serde_json::from_value(json!({"name":"unsupported","dtype":"binary"})).unwrap());
         assert!(!matches(&unsupported));
 
         let mut duplicate_name = original.clone();
@@ -247,7 +248,8 @@ fn chat_requires_messages_denotation() {
             "name": "unrelated",
             "dtype": "list",
             "optional": true
-        })).unwrap(),
+        }))
+        .unwrap(),
     );
     assert_eq!(
         OpenAICompletionsAdapter::from_signature(&signature)

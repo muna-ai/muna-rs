@@ -34,7 +34,7 @@ impl TypeSafeClient {
 
     pub async fn system_one(&self, params: SystemOneCreateParams) -> Result<SystemOneResponse> {
         let adapter = self.adapter(&params.model).await?;
-        let inputs = adapter.inputs(params.state, &params.questions)?;
+        let inputs = adapter.inputs(params.state, &params.questions, None)?;
         let prediction = self
             .predictions
             .create(

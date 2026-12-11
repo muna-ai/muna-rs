@@ -12,11 +12,10 @@ use crate::types::{Dtype, Parameter, Prediction, Signature, Value};
 
 use super::edits::image_list;
 pub use super::edits::ImageInput;
+use super::extra::{bind_extra_inputs, extra_parameters, Extra};
 use super::images::ImageResponse;
 use super::{
-    utils::{
-        created, decode, get_parameter, inline_base64, parameter, result, validate_inputs, INTEGERS,
-    },
+    utils::{created, decode, get_parameter, inline_base64, parameter, result, INTEGERS},
     Adapter,
 };
 
@@ -29,6 +28,7 @@ pub struct OpenAIModel3DAdapter {
     pub count: Option<Parameter>,
     pub width: Option<Parameter>,
     pub height: Option<Parameter>,
+    pub additional_parameters: HashMap<String, Parameter>,
 }
 
 impl OpenAIModel3DAdapter {
@@ -72,17 +72,17 @@ impl OpenAIModel3DAdapter {
         {
             return None;
         }
-        validate_inputs(
+        let additional_parameters = extra_parameters(
             signature,
             &[
-                Some(&prompt),
-                Some(&images),
-                width.as_ref(),
-                height.as_ref(),
-                count.as_ref(),
+                ("openai.images.prompt", Some(&prompt)),
+                ("openai.chat.completions.images", Some(&images)),
+                ("openai.images.width", width.as_ref()),
+                ("openai.images.height", height.as_ref()),
+                ("openai.images.count", count.as_ref()),
             ],
-        )
-        .ok()?;
+            &["prompt", "n", "width", "height", "images"],
+        )?;
         // 3D asset output.
         let (output, _) =
             get_parameter(&signature.outputs, &[Dtype::Binary], Some("3d")).ok()??;
@@ -93,6 +93,7 @@ impl OpenAIModel3DAdapter {
             count,
             width,
             height,
+            additional_parameters,
         })
     }
 
@@ -103,6 +104,7 @@ impl OpenAIModel3DAdapter {
         n: Option<i32>,
         width: Option<i32>,
         height: Option<i32>,
+        extra: Option<&Extra>,
     ) -> Result<HashMap<String, Value>> {
         let mut inputs = HashMap::new();
         inputs.insert(self.images.name.clone(), image_list(images)?);
@@ -122,7 +124,7 @@ impl OpenAIModel3DAdapter {
         if let (Some(parameter), Some(value)) = (&self.height, height) {
             inputs.insert(parameter.name.clone(), Value::Int(value));
         }
-        Ok(inputs)
+        bind_extra_inputs(inputs, extra, &self.additional_parameters)
     }
 }
 

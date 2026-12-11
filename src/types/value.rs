@@ -10,6 +10,7 @@ use super::Dtype;
 /// Tensor data buffer.
 #[derive(Debug, Clone)]
 pub enum TensorData {
+    Float16(Vec<u16>),
     Float32(Vec<f32>),
     Float64(Vec<f64>),
     Int8(Vec<i8>),
@@ -28,24 +29,26 @@ pub enum TensorData {
 impl TensorData {
     pub fn dtype(&self) -> Dtype {
         match self {
-            Self::Float32(_) => Dtype::Float32,
-            Self::Float64(_) => Dtype::Float64,
-            Self::Int8(_) => Dtype::Int8,
-            Self::Int16(_) => Dtype::Int16,
-            Self::Int32(_) => Dtype::Int32,
-            Self::Int64(_) => Dtype::Int64,
-            Self::Uint8(_) => Dtype::Uint8,
-            Self::Uint16(_) => Dtype::Uint16,
-            Self::Uint32(_) => Dtype::Uint32,
-            Self::Uint64(_) => Dtype::Uint64,
-            Self::Complex64(_) => Dtype::Complex64,
+            Self::Float16(_)    => Dtype::Float16,
+            Self::Float32(_)    => Dtype::Float32,
+            Self::Float64(_)    => Dtype::Float64,
+            Self::Int8(_)       => Dtype::Int8,
+            Self::Int16(_)      => Dtype::Int16,
+            Self::Int32(_)      => Dtype::Int32,
+            Self::Int64(_)      => Dtype::Int64,
+            Self::Uint8(_)      => Dtype::Uint8,
+            Self::Uint16(_)     => Dtype::Uint16,
+            Self::Uint32(_)     => Dtype::Uint32,
+            Self::Uint64(_)     => Dtype::Uint64,
+            Self::Complex64(_)  => Dtype::Complex64,
             Self::Complex128(_) => Dtype::Complex128,
-            Self::Bool(_) => Dtype::Bool,
+            Self::Bool(_)       => Dtype::Bool,
         }
     }
 
     pub fn len(&self) -> usize {
         match self {
+            Self::Float16(v) => v.len(),
             Self::Float32(v) => v.len(),
             Self::Float64(v) => v.len(),
             Self::Int8(v) => v.len(),
@@ -68,6 +71,7 @@ impl TensorData {
 
     pub fn as_ptr(&self) -> *const u8 {
         match self {
+            Self::Float16(v) => v.as_ptr() as *const u8,
             Self::Float32(v) => v.as_ptr() as *const u8,
             Self::Float64(v) => v.as_ptr() as *const u8,
             Self::Int8(v) => v.as_ptr() as *const u8,
@@ -124,7 +128,6 @@ pub enum Value {
     ImageList(Vec<Image>),
     ArrayList(Vec<Tensor>),
     Binary(Vec<u8>),
-    /// Encoded wire value, forwarded remotely or decoded before local execution.
     Remote(RemoteValue),
 }
 

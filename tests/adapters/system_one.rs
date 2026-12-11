@@ -26,7 +26,7 @@ async fn system_one_adapts_remote_response_and_preserves_question_order() {
     }"#,
     )
     .unwrap();
-    let inputs = adapter.inputs(json!("Context"), &questions).unwrap();
+    let inputs = adapter.inputs(json!("Context"), &questions, None).unwrap();
     assert!(matches!(&inputs["context"], Value::List(values) if values == &vec![json!("Context")]));
     let response = adapter
         .adapt(

@@ -9,7 +9,7 @@ use std::sync::Arc;
 use tokio::sync::RwLock;
 
 use crate::beta::adapters::{
-    Adapter, EmbeddingCreateResponse, OpenAIEmbeddingsAdapter, OpenAIEmbeddingsOptions,
+    Adapter, EmbeddingCreateResponse, Extra, OpenAIEmbeddingsAdapter, OpenAIEmbeddingsOptions,
 };
 use crate::client::{MunaError, Result};
 use crate::services::{PredictionService, PredictorService};
@@ -40,9 +40,14 @@ impl EmbeddingService {
         encoding_format: Option<EncodingFormat>,
         acceleration: Option<Acceleration>,
         devices: Option<&[Device]>,
+        extra_body: Option<&Extra>,
     ) -> Result<EmbeddingCreateResponse> {
         let adapter = self.adapter(model).await?;
-        let inputs = adapter.inputs(input.into_iter().map(Into::into).collect(), dimensions)?;
+        let inputs = adapter.inputs(
+            input.into_iter().map(Into::into).collect(),
+            dimensions,
+            extra_body,
+        )?;
         let prediction = self
             .predictions
             .create(

@@ -5,6 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::beta::adapters::Extra;
 use crate::types::{Acceleration, Device};
 
 /// Chat message content: a plain string or a list of content parts.
@@ -447,6 +448,9 @@ pub struct ChatCompletionCreateParams {
     /// Token presence penalty.
     #[serde(default)]
     pub presence_penalty: Option<f32>,
+    /// Additional predictor arguments. Client option, not a protocol wire field.
+    #[serde(skip)]
+    pub extra_body: Option<Extra>,
     /// Prediction acceleration. Not a wire field.
     #[serde(skip)]
     pub acceleration: Option<Acceleration>,

@@ -9,9 +9,9 @@ use std::sync::Arc;
 use tokio::sync::RwLock;
 
 use crate::beta::adapters::{
-    Adapter, DepthFormat, ImageResponse, OpenAIDepthAdapter, OpenAIDepthOptions,
-    OpenAIImageEditAdapter, OpenAIImageGenerationAdapter, OpenAIImageOptions,
-    OpenAIModel3DAdapter, OpenAIModel3DOptions,
+    Adapter, DepthFormat, Extra, ImageResponse, OpenAIDepthAdapter,
+    OpenAIDepthOptions, OpenAIImageEditAdapter, OpenAIImageGenerationAdapter,
+    OpenAIImageOptions, OpenAIModel3DAdapter, OpenAIModel3DOptions,
 };
 use crate::client::{MunaError, Result};
 use crate::services::{PredictionService, PredictorService};
@@ -67,6 +67,8 @@ pub struct ImageCreateParams {
     pub acceleration: Option<Acceleration>,
     /// Local compute devices.
     pub devices: Option<Vec<Device>>,
+    /// Additional predictor arguments, validated against the model signature.
+    pub extra_body: Option<Extra>,
 }
 
 /// Image editing parameters. Multiple images are references for one prompt.
@@ -83,6 +85,7 @@ pub struct ImageEditParams {
     pub size: Option<ImageSize>,
     pub acceleration: Option<Acceleration>,
     pub devices: Option<Vec<Device>>,
+    pub extra_body: Option<Extra>,
 }
 
 #[derive(Clone)]
@@ -140,7 +143,13 @@ impl ImageService {
             }
         };
         let (width, height) = params.size.unwrap_or(ImageSize::Auto).dimensions();
-        let inputs = adapter.inputs(params.prompt, params.n, width, height);
+        let inputs = adapter.inputs(
+            params.prompt,
+            params.n,
+            width,
+            height,
+            params.extra_body.as_ref(),
+        )?;
         let prediction = self
             .predictions
             .create(
@@ -230,15 +239,30 @@ impl ImageService {
         }
         let (width, height) = params.size.unwrap_or(ImageSize::Auto).dimensions();
         let inputs = match &adapter {
-            EditAdapter::Image(adapter) => {
-                adapter.inputs(params.image, params.prompt, params.n, width, height)?
-            }
-            EditAdapter::Depth(adapter) => {
-                adapter.inputs(params.image, params.prompt, params.n, width, height)?
-            }
-            EditAdapter::Model3D(adapter) => {
-                adapter.inputs(params.image, params.prompt, params.n, width, height)?
-            }
+            EditAdapter::Image(adapter) => adapter.inputs(
+                params.image,
+                params.prompt,
+                params.n,
+                width,
+                height,
+                params.extra_body.as_ref(),
+            )?,
+            EditAdapter::Depth(adapter) => adapter.inputs(
+                params.image,
+                params.prompt,
+                params.n,
+                width,
+                height,
+                params.extra_body.as_ref(),
+            )?,
+            EditAdapter::Model3D(adapter) => adapter.inputs(
+                params.image,
+                params.prompt,
+                params.n,
+                width,
+                height,
+                params.extra_body.as_ref(),
+            )?,
         };
         let prediction = self
             .predictions

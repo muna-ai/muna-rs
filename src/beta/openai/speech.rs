@@ -9,24 +9,35 @@ use std::sync::Arc;
 use tokio::sync::RwLock;
 
 use crate::beta::adapters::{
-    Adapter, OpenAISpeechAdapter, OpenAISpeechOptions, SpeechCreateResponse, SpeechResponseFormat,
-    SpeechStreamFormat,
+    Adapter, Extra, OpenAISpeechAdapter, OpenAISpeechOptions,
+    SpeechResponseFormat, SpeechStreamFormat,
 };
 use crate::client::{MunaError, Result};
 use crate::services::{PredictionService, PredictorService};
 use crate::types::{Acceleration, Device};
+
+/// OpenAI-compatible generated audio bytes and HTTP response metadata.
+#[derive(Debug)]
+pub struct SpeechCreateResponse {
+    pub content: Vec<u8>,
+    pub response: reqwest::Response,
+}
 
 /// Parameters for speech generation. Binary audio is currently the only supported stream format.
 #[derive(Debug, Clone, Default)]
 pub struct SpeechCreateParams {
     pub input: String,
     pub model: String,
-    pub voice: String,
+    /// Required only when the predictor declares a required SpeechVoice input.
+    pub voice: Option<String>,
+    /// Delivery guidance for predictors annotated with SpeechInstructions.
+    pub instructions: Option<String>,
     pub response_format: Option<SpeechResponseFormat>,
     pub speed: Option<f64>,
     pub stream_format: Option<SpeechStreamFormat>,
     pub acceleration: Option<Acceleration>,
     pub devices: Option<Vec<Device>>,
+    pub extra_body: Option<Extra>,
 }
 
 /// Execute predictions through a cached signature adapter.
@@ -61,7 +72,13 @@ impl SpeechService {
             ));
         }
         let adapter = self.adapter(&params.model).await?;
-        let inputs = adapter.inputs(params.input, params.voice, params.speed);
+        let inputs = adapter.inputs(
+            params.input,
+            params.voice,
+            params.speed,
+            params.instructions,
+            params.extra_body.as_ref(),
+        )?;
         let prediction = self
             .predictions
             .create(
@@ -75,7 +92,7 @@ impl SpeechService {
                 Some(true),
             )
             .await?;
-        adapter
+        let adapted = adapter
             .adapt(
                 prediction,
                 Some(OpenAISpeechOptions {
@@ -83,7 +100,17 @@ impl SpeechService {
                     stream_format: params.stream_format.unwrap_or_default(),
                 }),
             )
-            .await
+            .await?;
+        let response = http::Response::builder()
+            .status(200)
+            .header("Content-Type", adapted.mime)
+            .header("Content-Length", adapted.content.len().to_string())
+            .body(adapted.content.clone())
+            .map_err(|error| MunaError::Prediction(error.to_string()))?;
+        Ok(SpeechCreateResponse {
+            content: adapted.content,
+            response: response.into(),
+        })
     }
 
     async fn adapter(&self, model: &str) -> Result<OpenAISpeechAdapter> {

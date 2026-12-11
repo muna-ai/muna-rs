@@ -12,8 +12,9 @@ use crate::client::{MunaError, Result};
 use crate::types::{Dtype, Parameter, Prediction, Signature, Value};
 
 use super::audio::{decode_audio, validate_samples, AudioInput};
+use super::extra::{bind_extra_inputs, extra_parameters, Extra};
 use super::{
-    utils::{decode, get_parameter, parameter, require, required, result, validate_inputs, FLOATS},
+    utils::{decode, get_parameter, parameter, require, required, result, FLOATS},
     Adapter,
 };
 
@@ -57,6 +58,7 @@ pub struct OpenAITranscriptionsAdapter {
     pub language: Option<Parameter>,
     pub prompt: Option<Parameter>,
     pub temperature: Option<Parameter>,
+    pub additional_parameters: HashMap<String, Parameter>,
 }
 
 impl OpenAITranscriptionsAdapter {
@@ -89,16 +91,16 @@ impl OpenAITranscriptionsAdapter {
             Some("openai.chat.completions.temperature"),
         )
         .ok()?;
-        validate_inputs(
+        let additional_parameters = extra_parameters(
             signature,
             &[
-                Some(&audio),
-                language.as_ref(),
-                prompt.as_ref(),
-                temperature.as_ref(),
+                ("audio", Some(&audio)),
+                ("openai.audio.transcriptions.language", language.as_ref()),
+                ("openai.audio.transcriptions.prompt", prompt.as_ref()),
+                ("openai.chat.completions.temperature", temperature.as_ref()),
             ],
-        )
-        .ok()?;
+            &["file", "language", "prompt", "temperature"],
+        )?;
         // Text output and optional reported usage.
         let (output, _) =
             get_parameter(&signature.outputs, &[Dtype::String, Dtype::List], None).ok()??;
@@ -110,6 +112,7 @@ impl OpenAITranscriptionsAdapter {
             language,
             prompt,
             temperature,
+            additional_parameters,
         })
     }
 
@@ -119,6 +122,7 @@ impl OpenAITranscriptionsAdapter {
         language: Option<String>,
         prompt: Option<String>,
         temperature: Option<f64>,
+        extra: Option<&Extra>,
     ) -> Result<HashMap<String, Value>> {
         let samples = decode_audio(file, self.audio.sample_rate.unwrap())?;
         let audio = if self.audio.dtype == Some(Dtype::ArrayList) {
@@ -144,7 +148,7 @@ impl OpenAITranscriptionsAdapter {
                 },
             );
         }
-        Ok(inputs)
+        bind_extra_inputs(inputs, extra, &self.additional_parameters)
     }
 
     pub fn duration(&self, inputs: &HashMap<String, Value>) -> Result<f64> {

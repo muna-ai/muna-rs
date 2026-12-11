@@ -28,7 +28,7 @@ fn chat_retains_remote_images_and_binds_explicit_parameters() {
     let params = serde_json::from_value(json!({"model":"@test/model", "temperature":0.5, "messages":[{
         "role":"user", "content":[{"type":"image_url", "image_url":{"url":"https://cdn.invalid/image.png"}}]
     }]})).unwrap();
-    let inputs = adapter.inputs(&params).unwrap();
+    let inputs = adapter.inputs(&params, None).unwrap();
     assert!(matches!(&inputs["pictures"], Value::Remote(_)));
     assert!(matches!(&inputs["heat"],Value::Double(value) if *value == 0.5));
     assert!(
@@ -131,7 +131,7 @@ fn anthropic_images_and_tool_results_retain_order_without_decoding() {
         ]
     }]}))
     .unwrap();
-    let inputs = adapter.inputs(&params).unwrap();
+    let inputs = adapter.inputs(&params, None).unwrap();
     let Value::Remote(images) = &inputs["pictures"] else {
         panic!("Expected remote images")
     };

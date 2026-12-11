@@ -13,11 +13,13 @@ mod clients;
 mod common;
 #[path = "adapters/embeddings.rs"]
 mod embeddings;
+#[path = "adapters/extra.rs"]
+mod extra;
 #[path = "adapters/images.rs"]
 mod images;
-#[path = "adapters/model3d.rs"]
-mod model3d;
 #[path = "adapters/matching.rs"]
 mod matching;
+#[path = "adapters/model3d.rs"]
+mod model3d;
 #[path = "adapters/system_one.rs"]
 mod system_one;

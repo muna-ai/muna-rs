@@ -5,6 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::beta::adapters::Extra;
 use crate::types::{Acceleration, Device};
 
 /// Reason that the model stopped generating.
@@ -383,6 +384,9 @@ pub struct MessageCreateParams {
     /// Output configuration (`effort`).
     #[serde(default)]
     pub output_config: Option<OutputConfig>,
+    /// Additional predictor arguments. Client option, not a protocol wire field.
+    #[serde(skip)]
+    pub extra_body: Option<Extra>,
     /// Prediction acceleration. Not a wire field.
     #[serde(skip)]
     pub acceleration: Option<Acceleration>,

@@ -15,10 +15,9 @@ use crate::types::{self, Dtype, Parameter, Prediction, Signature, Value};
 
 use super::chat::ChatInputs;
 use super::completions::{decode_base64_image, ChatCompletionChunk, ChatCompletionReasoningEffort};
+use super::extra::{bind_extra_inputs, extra_parameters, Extra};
 use super::{
-    utils::{
-        decode, output, parameter, require, required, result, validate_inputs, FLOATS, INTEGERS,
-    },
+    utils::{decode, output, parameter, require, required, result, FLOATS, INTEGERS},
     Adapter, PredictionStream,
 };
 
@@ -49,6 +48,7 @@ pub struct AnthropicMessagesAdapter {
     pub tools: Option<Parameter>,
     pub stop: Option<Parameter>,
     pub top_k: Option<Parameter>,
+    pub additional_parameters: HashMap<String, Parameter>,
 }
 
 impl AnthropicMessagesAdapter {
@@ -152,26 +152,43 @@ impl AnthropicMessagesAdapter {
             Some("anthropic.messages.top_k"),
         )
         .ok()?;
-        validate_inputs(
+        let additional_parameters = extra_parameters(
             signature,
             &[
-                Some(&messages),
-                images.as_ref(),
-                audios.as_ref(),
-                temperature.as_ref(),
-                top_p.as_ref(),
-                seed.as_ref(),
-                max_completion_tokens.as_ref(),
-                frequency_penalty.as_ref(),
-                presence_penalty.as_ref(),
-                response_format.as_ref(),
-                reasoning_effort.as_ref(),
-                tools.as_ref(),
-                stop.as_ref(),
-                top_k.as_ref(),
+                ("openai.chat.completions.messages", Some(&messages)),
+                ("openai.chat.completions.images", images.as_ref()),
+                ("openai.chat.completions.audios", audios.as_ref()),
+                ("openai.chat.completions.temperature", temperature.as_ref()),
+                ("openai.chat.completions.top_p", top_p.as_ref()),
+                ("openai.chat.completions.seed", seed.as_ref()),
+                ("openai.chat.completions.max_output_tokens", max_completion_tokens.as_ref()),
+                ("openai.chat.completions.frequency_penalty", frequency_penalty.as_ref()),
+                ("openai.chat.completions.presence_penalty", presence_penalty.as_ref()),
+                ("openai.chat.completions.response_format", response_format.as_ref()),
+                ("openai.chat.completions.reasoning_effort", reasoning_effort.as_ref()),
+                ("openai.chat.completions.tools", tools.as_ref()),
+                ("openai.chat.completions.stop", stop.as_ref()),
+                ("anthropic.messages.top_k", top_k.as_ref()),
             ],
-        )
-        .ok()?;
+            &[
+                "messages",
+                "temperature",
+                "top_p",
+                "seed",
+                "max_completion_tokens",
+                "max_output_tokens",
+                "frequency_penalty",
+                "presence_penalty",
+                "response_format",
+                "reasoning_effort",
+                "tools",
+                "stop",
+                "stop_sequences",
+                "max_tokens",
+                "system",
+                "top_k",
+            ],
+        )?;
         if audios
             .as_ref()
             .is_some_and(|parameter| parameter.sample_rate.is_none_or(|rate| rate == 0))
@@ -196,10 +213,15 @@ impl AnthropicMessagesAdapter {
             tools,
             stop,
             top_k,
+            additional_parameters,
         })
     }
 
-    pub fn bind_inputs(&self, input: ChatInputs) -> Result<HashMap<String, Value>> {
+    pub fn bind_inputs(
+        &self,
+        input: ChatInputs,
+        extra: Option<&Extra>,
+    ) -> Result<HashMap<String, Value>> {
         let mut inputs = HashMap::from([(self.messages.name.clone(), Value::List(input.messages))]);
         if let Some(images) = input.images {
             let parameter = require(
@@ -278,10 +300,14 @@ impl AnthropicMessagesAdapter {
         if let (Some(parameter), Some(value)) = (&self.top_k, input.top_k) {
             inputs.insert(parameter.name.clone(), Value::Int(value));
         }
-        Ok(inputs)
+        bind_extra_inputs(inputs, extra, &self.additional_parameters)
     }
 
-    pub fn inputs(&self, params: &MessageCreateParams) -> Result<HashMap<String, Value>> {
+    pub fn inputs(
+        &self,
+        params: &MessageCreateParams,
+        extra: Option<&Extra>,
+    ) -> Result<HashMap<String, Value>> {
         if params.messages.is_empty() {
             return Err(MunaError::InvalidInput(
                 "messages must contain at least one message".into(),
@@ -407,23 +433,26 @@ impl AnthropicMessagesAdapter {
                 conversation.push(wire);
             }
         }
-        let mut inputs = self.bind_inputs(ChatInputs {
-            messages: conversation,
-            tools: params
-                .tools
-                .as_deref()
-                .filter(|tools| !tools.is_empty())
-                .map(to_openai_tools),
-            reasoning_effort: params
-                .reasoning_effort()
-                .map(|effort| effort.as_str().to_string()),
-            max_output_tokens: Some(params.max_tokens),
-            temperature: params.temperature,
-            top_p: params.top_p,
-            stop_sequences: params.stop_sequences.clone(),
-            top_k: params.top_k,
-            ..Default::default()
-        })?;
+        let mut inputs = self.bind_inputs(
+            ChatInputs {
+                messages: conversation,
+                tools: params
+                    .tools
+                    .as_deref()
+                    .filter(|tools| !tools.is_empty())
+                    .map(to_openai_tools),
+                reasoning_effort: params
+                    .reasoning_effort()
+                    .map(|effort| effort.as_str().to_string()),
+                max_output_tokens: Some(params.max_tokens),
+                temperature: params.temperature,
+                top_p: params.top_p,
+                stop_sequences: params.stop_sequences.clone(),
+                top_k: params.top_k,
+                ..Default::default()
+            },
+            extra,
+        )?;
         if !images.is_empty() {
             let parameter = require(
                 self.images.as_ref(),

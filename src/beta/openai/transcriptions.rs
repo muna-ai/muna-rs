@@ -9,7 +9,8 @@ use std::sync::Arc;
 use tokio::sync::RwLock;
 
 use crate::beta::adapters::{
-    Adapter, AudioInput, OpenAITranscriptionsAdapter, OpenAITranscriptionsOptions, Transcription,
+    Adapter, AudioInput, Extra, OpenAITranscriptionsAdapter,
+    OpenAITranscriptionsOptions, Transcription,
 };
 use crate::client::{MunaError, Result};
 use crate::services::{PredictionService, PredictorService};
@@ -27,6 +28,7 @@ pub struct TranscriptionCreateParams {
     pub temperature: Option<f64>,
     pub acceleration: Option<Acceleration>,
     pub devices: Option<Vec<Device>>,
+    pub extra_body: Option<Extra>,
 }
 
 /// Execute predictions through a cached signature adapter.
@@ -66,6 +68,7 @@ impl TranscriptionService {
             params.language,
             params.prompt,
             params.temperature,
+            params.extra_body.as_ref(),
         )?;
         let duration = adapter.duration(&inputs)?;
         let prediction = self

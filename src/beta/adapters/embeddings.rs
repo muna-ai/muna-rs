@@ -12,8 +12,9 @@ use serde::{Deserialize, Serialize};
 use crate::client::{MunaError, Result};
 use crate::types::{Dtype, Parameter, Prediction, Signature, Value};
 
+use super::extra::{bind_extra_inputs, extra_parameters, Extra};
 use super::{
-    utils::{decode, get_parameter, output, parameter, result, validate_inputs, INTEGERS},
+    utils::{decode, get_parameter, output, parameter, result, INTEGERS},
     Adapter,
 };
 
@@ -127,6 +128,7 @@ pub struct OpenAIEmbeddingsAdapter {
     pub output: usize,
     pub dimensions: Option<Parameter>,
     pub usage: Option<usize>,
+    pub additional_parameters: HashMap<String, Parameter>,
 }
 
 impl OpenAIEmbeddingsAdapter {
@@ -151,11 +153,15 @@ impl OpenAIEmbeddingsAdapter {
         // Matryoshka dimensions.
         let dimensions =
             parameter(&signature.inputs, INTEGERS, Some("openai.embeddings.dims")).ok()?;
-        validate_inputs(
+        let additional_parameters = extra_parameters(
             signature,
-            &[input.as_ref(), images.as_ref(), dimensions.as_ref()],
-        )
-        .ok()?;
+            &[
+                ("openai.embeddings.texts", input.as_ref()),
+                ("openai.embeddings.images", images.as_ref()),
+                ("openai.embeddings.dims", dimensions.as_ref()),
+            ],
+            &["input", "dimensions"],
+        )?;
         // Embedding matrix and optional token usage.
         let (output, _) =
             get_parameter(&signature.outputs, &[Dtype::Float32], Some("embedding")).ok()??;
@@ -166,6 +172,7 @@ impl OpenAIEmbeddingsAdapter {
             output,
             dimensions,
             usage,
+            additional_parameters,
         })
     }
 
@@ -173,6 +180,7 @@ impl OpenAIEmbeddingsAdapter {
         &self,
         input: Vec<EmbeddingInput>,
         dimensions: Option<i32>,
+        extra: Option<&Extra>,
     ) -> Result<HashMap<String, Value>> {
         if input.is_empty() {
             return Err(MunaError::InvalidInput(
@@ -220,7 +228,7 @@ impl OpenAIEmbeddingsAdapter {
         if let (Some(parameter), Some(dimensions)) = (&self.dimensions, dimensions) {
             inputs.insert(parameter.name.clone(), Value::Int(dimensions));
         }
-        Ok(inputs)
+        bind_extra_inputs(inputs, extra, &self.additional_parameters)
     }
 }
 

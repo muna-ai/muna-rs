@@ -5,9 +5,8 @@
 
 use futures_util::StreamExt;
 use muna::beta::openai::{
-    ChatCompletionContent, ChatCompletionCreateParams,
-    ChatCompletionMessage, EmbeddingData, EncodingFormat,
-    ImageCreateParams,
+    ChatCompletionContent, ChatCompletionCreateParams, ChatCompletionMessage,
+    EmbeddingData, EncodingFormat, ImageCreateParams,
 };
 use muna::Muna;
 
@@ -22,6 +21,7 @@ async fn test_create_embedding() {
         .create(
             vec!["Hello world".to_string()],
             "@google/embedding-gemma",
+            None,
             None,
             None,
             None,
@@ -51,6 +51,7 @@ async fn test_create_embedding_base64() {
             "@google/embedding-gemma",
             None,
             Some(EncodingFormat::Base64),
+            None,
             None,
             None,
         )
@@ -128,14 +129,20 @@ async fn test_generate_image() {
             size: None,
             acceleration: None,
             devices: None,
+            extra_body: None,
         })
         .await
         .unwrap();
     let data = response.data.expect("no image data returned");
     assert!(!data.is_empty());
-    let b64 = data[0].b64_json.as_ref().expect("no b64_json in image data");
+    let b64 = data[0]
+        .b64_json
+        .as_ref()
+        .expect("no b64_json in image data");
     use base64::Engine;
-    let bytes = base64::engine::general_purpose::STANDARD.decode(b64).unwrap();
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(b64)
+        .unwrap();
     assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n", "expected PNG magic");
     std::fs::write("/tmp/muna_cat.png", &bytes).unwrap();
 }
@@ -145,7 +152,9 @@ fn chat_params() -> ChatCompletionCreateParams {
         model: "@huggingface/smollm2-360m".to_string(),
         messages: vec![ChatCompletionMessage {
             role: "user".to_string(),
-            content: Some(ChatCompletionContent::Text("Say hello in one sentence.".to_string())),
+            content: Some(ChatCompletionContent::Text(
+                "Say hello in one sentence.".to_string(),
+            )),
             reasoning_content: None,
             tool_calls: None,
             tool_call_id: None,
