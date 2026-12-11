@@ -667,7 +667,7 @@ dependencies = [
 
 [[package]]
 name = "muna"
-version = "0.0.44"
+version = "0.0.45"
 dependencies = [
  "async-stream",
  "async-trait",

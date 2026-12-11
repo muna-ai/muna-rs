@@ -1,3 +1,6 @@
+## 0.0.45
+*INCOMPLETE*
+
 ## 0.0.44
 + Added `extra_body` options to OpenAI and Anthropic beta prediction clients.
 
