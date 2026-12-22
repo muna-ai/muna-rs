@@ -4,13 +4,13 @@
 */
 
 use std::collections::hash_map::DefaultHasher;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use base64::engine::general_purpose::{STANDARD as BASE64, URL_SAFE_NO_PAD};
 use base64::Engine;
@@ -22,8 +22,8 @@ use crate::c;
 use crate::client::{Client, ClientExt, MunaError, RequestInput, Result, SseEvent};
 use crate::hf::{download_hf_file, load_hf_manifest, parse_hf_tag, HfTag};
 use crate::types::{
-    self, Acceleration, Device, Dtype, Prediction, PredictionResource, RemoteData,
-    RemoteValue, Value,
+    self, Acceleration, Device, Dtype, Prediction, PredictionResource,
+    RemoteData, RemoteValue, Value,
 };
 
 /// Make predictions.
@@ -157,7 +157,10 @@ impl PredictionService {
                 let prediction = self
                     .create_raw_prediction(tag, target, compute_architecture, configuration_id)
                     .await?;
-                self.create_cached_prediction(&prediction).await?;
+                if prediction.error.is_none() {
+                    self.create_cached_prediction(&prediction).await?;
+                    self.cache_preload_predictions(&prediction).await?;
+                }
                 return Ok(prediction);
             }
             Some(inputs) => inputs,
@@ -333,17 +336,20 @@ impl PredictionService {
 
         let acceleration = acceleration.clone().unwrap_or(Acceleration::LocalAuto);
         let hf_tag = parse_hf_tag(tag);
-        let mut resolution = match &hf_tag {
-            Some(hf_tag) => PredictionResolution {
-                prediction: self.create_hf_prediction(hf_tag).await?,
+        let started = Instant::now();
+        let resolution = match &hf_tag {
+            Some(hf_tag) => self.create_hf_prediction(hf_tag).await.map(|prediction| PredictionResolution {
+                prediction,
                 next_refresh: None,
-            },
-            None => self.get_or_refresh_prediction(&key, false).await?,
+            }),
+            None => self.get_or_refresh_prediction(&key, false).await,
         };
+        tracing::debug!(target: "muna::prediction_load", %tag, elapsed_ms = started.elapsed().as_millis() as u64, ok = resolution.is_ok(), "local prediction resolved");
+        let mut resolution = resolution?;
         let configuration = self
-            .create_native_configuration(&acceleration, devices, &resolution.prediction)
+            .create_native_configuration(tag, &acceleration, devices, &resolution.prediction)
             .await?;
-        let predictor = match c::Predictor::new(&configuration) {
+        let predictor = match create_native_predictor(tag, &configuration, 1) {
             Ok(predictor) => predictor,
             Err(error) if hf_tag.is_some() => return Err(error),
             Err(_) => {
@@ -351,11 +357,14 @@ impl PredictionService {
                 // bad cached token/resource from other creation failures. Clear
                 // the complete cache entry and perform one unpinned refetch.
                 self.invalidate_prediction_cache(&key).await;
-                resolution = self.get_or_refresh_prediction(&key, true).await?;
+                let started = Instant::now();
+                let refreshed = self.get_or_refresh_prediction(&key, true).await;
+                tracing::debug!(target: "muna::prediction_load", %tag, elapsed_ms = started.elapsed().as_millis() as u64, ok = refreshed.is_ok(), "local prediction resolved for retry");
+                resolution = refreshed?;
                 let configuration = self
-                    .create_native_configuration(&acceleration, devices, &resolution.prediction)
+                    .create_native_configuration(tag, &acceleration, devices, &resolution.prediction)
                     .await?;
-                c::Predictor::new(&configuration)?
+                create_native_predictor(tag, &configuration, 2)?
             }
         };
         let predictor = Arc::new(predictor);
@@ -369,12 +378,17 @@ impl PredictionService {
 
     async fn create_native_configuration(
         &self,
+        tag: &str,
         acceleration: &Acceleration,
         devices: Option<&[Device]>,
         prediction: &Prediction,
     ) -> Result<c::Configuration> {
-        // Predictors compiled for community distribution do not have configuration tokens.
         let config_token = prediction.configuration.as_deref();
+        if config_token.is_none() && parse_hf_tag(tag).is_none() {
+            return Err(MunaError::Prediction(format!(
+                "Failed to create {tag} prediction because configuration token is missing"
+            )));
+        }
         let mut configuration = c::Configuration::new()?;
         configuration.set_tag(&prediction.tag)?;
         if let Some(config_token) = config_token {
@@ -391,6 +405,8 @@ impl PredictionService {
             // Box::pin breaks the `create -> load_predictor -> create` async
             // recursion that would otherwise make the future type infinite.
             let inputs = HashMap::from([("_".to_string(), Value::Null)]);
+            let started = Instant::now();
+            tracing::debug!(target: "muna::prediction_load", %tag, preload_tag = %entry.tag, "predictor preload started");
             let prediction = Box::pin(self.create(
                 &entry.tag,
                 Some(inputs),
@@ -401,11 +417,46 @@ impl PredictionService {
                 None,
                 None,
             ))
-            .await?;
-            let value = preload_output(&prediction, &entry.tag)?;
-            configuration.set_metadata(&entry.metadata, value)?;
+            .await;
+            let result = prediction.and_then(|prediction| {
+                let value = preload_output(&prediction, &entry.tag)?;
+                configuration.set_metadata(&entry.metadata, value)
+            });
+            tracing::debug!(
+                target: "muna::prediction_load",
+                %tag, preload_tag = %entry.tag,
+                elapsed_ms = started.elapsed().as_millis() as u64,
+                ok = result.is_ok(),
+                "predictor preload finished"
+            );
+            result?;
         }
         Ok(configuration)
+    }
+
+    /// Download local preloads under the same cache keys used by execution.
+    async fn cache_preload_predictions(&self, prediction: &Prediction) -> Result<()> {
+        let mut pending = parse_preload_claim(prediction.configuration.as_deref());
+        let mut visited = HashSet::new();
+        while let Some(entry) = pending.pop() {
+            if !is_local_acceleration(Some(&entry.acceleration)) || !visited.insert(entry.tag.clone()) {
+                continue;
+            }
+            let key = prediction_cache_key(&entry.tag, None, None, None);
+            let download_error = |error: &dyn std::fmt::Display| {
+                MunaError::Prediction(format!("Failed to download preload {}: {error}", entry.tag))
+            };
+            let preload = self
+                .get_or_refresh_prediction(&key, false)
+                .await
+                .map_err(|error| download_error(&error))?
+                .prediction;
+            if let Some(error) = &preload.error {
+                return Err(download_error(error));
+            }
+            pending.extend(parse_preload_claim(preload.configuration.as_deref()));
+        }
+        Ok(())
     }
 
     async fn get_or_refresh_prediction(
@@ -418,6 +469,7 @@ impl PredictionService {
             if let Some(cached) = cached.as_ref() {
                 let next_refresh = token_refresh_at(&cached.prediction, cached.cached_at);
                 if next_refresh.is_none_or(|refresh_at| unix_now() < refresh_at) {
+                    tracing::debug!(target: "muna::prediction_load", tag = %key.tag, "prediction resolved from SDK disk cache");
                     return Ok(PredictionResolution {
                         prediction: cached.prediction.clone(),
                         next_refresh,
@@ -457,7 +509,9 @@ impl PredictionService {
         };
         // A cache permission or disk-space problem must not prevent an online
         // prediction from loading successfully.
-        let _ = self.write_prediction_cache(key, &cached).await;
+        if prediction.error.is_none() {
+            let _ = self.write_prediction_cache(key, &cached).await;
+        }
         Ok(PredictionResolution {
             prediction,
             next_refresh,
@@ -658,6 +712,23 @@ impl PredictionService {
             ..resource.clone()
         })
     }
+}
+
+fn create_native_predictor(
+    tag: &str,
+    configuration: &c::Configuration,
+    attempt: u32
+) -> Result<c::Predictor> {
+    let started = Instant::now();
+    tracing::debug!(target: "muna::prediction_load", %tag, attempt, "native predictor creation started");
+    let result = c::Predictor::new(configuration);
+    tracing::debug!(
+        target: "muna::prediction_load",
+        %tag, attempt, elapsed_ms = started.elapsed().as_millis() as u64,
+        ok = result.is_ok(),
+        "native predictor creation finished"
+    );
+    result
 }
 
 fn prediction_cache_key(
@@ -1146,9 +1217,11 @@ mod tests {
 
     /// Fully fake `Client` (no network, no `MunaClient`): records download
     /// calls and writes a marker file where the real client would.
+    #[derive(Default)]
     struct FakeClient {
         cache_dir: PathBuf,
         downloads: std::sync::Mutex<Vec<String>>,
+        predictions: std::collections::HashMap<String, Prediction>,
     }
 
     #[async_trait::async_trait]
@@ -1165,8 +1238,14 @@ mod tests {
             &self.cache_dir
         }
 
-        async fn request(&self, _input: RequestInput) -> Result<serde_json::Value> {
-            Err(MunaError::Prediction("fake client has no API".into()))
+        async fn request(&self, input: RequestInput) -> Result<serde_json::Value> {
+            let tag = input.body.as_ref()
+                .and_then(|body| body.get("tag"))
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            let prediction = self.predictions.get(tag)
+                .ok_or_else(|| MunaError::Prediction(format!("Unexpected prediction request for {tag}")))?;
+            Ok(serde_json::to_value(prediction)?)
         }
 
         async fn stream(&self, _input: RequestInput) -> Result<SseStream<serde_json::Value>> {
@@ -1198,7 +1277,7 @@ mod tests {
 
     #[tokio::test]
     async fn local_remote_inputs_decode_into_native_ffi_values() {
-        let client = FakeClient { cache_dir: PathBuf::new(), downloads: Default::default() };
+        let client = FakeClient::default();
         let image = types::Image { data: vec![10, 20, 30], width: 1, height: 1, channels: 3 };
         let bytes = c::Value::from_object(&Value::Image(image.clone())).unwrap()
             .serialize(Some("image/png")).unwrap();
@@ -1230,10 +1309,7 @@ mod tests {
 
     #[tokio::test]
     async fn composed_remote_images_decode_without_avif() {
-        let client = FakeClient {
-            cache_dir: PathBuf::new(),
-            downloads: Default::default(),
-        };
+        let client = FakeClient::default();
         let image = types::Image {
             data: vec![20, 40, 60],
             width: 1,
@@ -1382,7 +1458,7 @@ mod tests {
         let cache_dir = temp_cache_dir();
         let fake = Arc::new(FakeClient {
             cache_dir: cache_dir.clone(),
-            downloads: std::sync::Mutex::new(Vec::new()),
+            ..Default::default()
         });
         let service = PredictionService::new(fake.clone());
         let source = Prediction {
@@ -1404,6 +1480,61 @@ mod tests {
         let local = &cached.resources.unwrap()[0].url;
         assert!(std::path::Path::new(local).exists());
         assert!(local.starts_with(cache_dir.to_str().unwrap()));
+    }
+
+    #[tokio::test]
+    async fn download_only_caches_local_preload_dependencies() {
+        let cache_dir = temp_cache_dir();
+        let root = prediction("root", token(serde_json::json!({
+            "preload": [
+                { "tag": "@user/model:kv", "acceleration": "local_cpu", "metadata": "kv" },
+                { "tag": "@user/remote", "acceleration": "remote_auto", "metadata": "remote" }
+            ]
+        })));
+        let mut sidecar = prediction("sidecar", token(serde_json::json!({
+            "preload": [
+                { "tag": "@user/helper", "acceleration": "local_auto", "metadata": "helper" }
+            ]
+        })));
+        sidecar.tag = "@user/model:kv".into();
+        let mut helper = prediction("helper", token(serde_json::json!({})));
+        helper.tag = "@user/helper".into();
+        for preload in [&mut sidecar, &mut helper] {
+            preload.resources = Some(vec![PredictionResource {
+                kind: "dso".into(),
+                url: format!("https://cdn.example/{}.so", preload.id),
+                name: None,
+                size: None,
+            }]);
+        }
+        let client = Arc::new(FakeClient {
+            cache_dir: cache_dir.clone(),
+            predictions: [root, sidecar, helper].into_iter()
+                .map(|prediction| (prediction.tag.clone(), prediction))
+                .collect(),
+            ..Default::default()
+        });
+        let service = PredictionService::new(client.clone());
+
+        let result = service.create(
+            "@user/model",
+            Some(Default::default()),
+            None, None, None, None, None, None,
+        ).await.unwrap();
+
+        assert_eq!(result.id, "root");
+        assert_eq!(client.downloads.lock().unwrap().as_slice(), [
+            "https://cdn.example/sidecar.so",
+            "https://cdn.example/helper.so",
+        ]);
+        let offline = offline_service(cache_dir.clone());
+        for tag in ["@user/model:kv", "@user/helper"] {
+            let key = super::prediction_cache_key(tag, None, None, None);
+            let cached = offline.get_or_refresh_prediction(&key, false).await.unwrap();
+            let resource = &cached.prediction.resources.unwrap()[0];
+            assert!(Path::new(&resource.url).is_file());
+        }
+        std::fs::remove_dir_all(cache_dir).unwrap();
     }
 
     #[tokio::test]

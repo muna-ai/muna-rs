@@ -36,6 +36,9 @@ pub struct Predictor {
     pub owner: User,
     /// Predictor name.
     pub name: String,
+    /// Predictor display name.
+    #[serde(default, rename = "displayName", alias = "display_name")]
+    pub display_name: Option<String>,
     /// Predictor status.
     pub status: PredictorStatus,
     /// Predictor access mode.

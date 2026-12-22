@@ -44,6 +44,9 @@ pub struct Parameter {
     /// Maximum context length in tokens for chat message parameters.
     #[serde(default)]
     pub context_length: Option<u32>,
+    /// Parameter content type.
+    #[serde(default, alias = "content_type")]
+    pub content_type: Option<String>,
     /// Batch configuration for list parameters.
     #[serde(default)]
     pub batch: Option<BatchConfig>,

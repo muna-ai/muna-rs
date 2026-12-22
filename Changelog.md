@@ -1,5 +1,6 @@
 ## 0.0.45
-*INCOMPLETE*
++ Added `Predictor.display_name` field for inspecting the display name of a predictor.
++ Added `Parameter.content_type` field for identifying the content type for binary parameters.
 
 ## 0.0.44
 + Added `extra_body` options to OpenAI and Anthropic beta prediction clients.

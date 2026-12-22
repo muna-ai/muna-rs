@@ -43,6 +43,7 @@ impl PredictorService {
                     github: None,
                 },
                 name: name.to_string(),
+                display_name: None,
                 status: PredictorStatus::Active,
                 access: PredictorAccess::Unlisted,
                 signature: hf_manifest.signature,
