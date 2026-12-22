@@ -1,3 +1,6 @@
+## 0.0.46
+*INCOMPLETE*
+
 ## 0.0.45
 + Added `Predictor.display_name` field for inspecting the display name of a predictor.
 + Added `Parameter.content_type` field for identifying the content type for binary parameters.
